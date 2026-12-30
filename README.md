@@ -8,9 +8,9 @@ Personal infrastructure project for reproducible Zabbix installation and configu
 | --- | --- | --- |
 | [Server](./_debian_13_install-configuration-zabbix-server.yml) | Debian 13 | Zabbix 7.4, PostgreSQL, Nginx, PHP-FPM, local Agent 2 |
 | [Agent](./_rocky_linux9_install-configuration-zabbix-agent.yml) | Rocky Linux 9 | Agent or Agent 2, configurable server and host name |
-| [Rocky Server](./_rocky_linux_96_install-configuration-zabbix-server.yml) | Rocky Linux 9 | Experimental; deliberately stops without modifying a host |
+| [Rocky Server](./_rocky_linux_96_install-configuration-zabbix-server.yml) | Rocky Linux 9 | Experimental (deliberately stops without modifying the host) |
 
-The topology is a Debian monitoring server and a separate Rocky host. The server communicates with the agent on TCP 10050 for passive checks; the agent connects to the server on TCP 10051 for active checks. Keep these ports on a trusted lab network and allow only the necessary source addresses. The frontend is bound to the server's loopback interface on TCP 8080 by default.
+The topology is a Debian monitoring server and a separate Rocky host. For passive checks, the server connects to the agent on TCP 10050. For active checks, the agent connects to the server on TCP 10051. Keep these ports on a trusted lab network and allow only the necessary source addresses. The frontend is bound to the server's loopback interface on TCP 8080 by default.
 
 ## Prerequisites
 
@@ -29,7 +29,7 @@ ansible-galaxy collection install -r requirements.yml
 cp inventory.example.yml inventory.yml
 ```
 
-Replace the example addresses, SSH user and Zabbix server address in your local inventory. The addresses in the sample are reserved for documentation; replace them with the addresses of your test VMs.
+Replace the example addresses, SSH user and Zabbix server address in your local inventory. The sample addresses are reserved for documentation. Replace them with your test VM addresses.
 
 Create the database secret in Ansible Vault:
 
@@ -56,7 +56,7 @@ ansible-playbook -i inventory.yml _debian_13_install-configuration-zabbix-server
 ansible-playbook -i inventory.yml _rocky_linux9_install-configuration-zabbix-agent.yml
 ```
 
-Agent 2 is the example default. Set `zabbix_agent_variant: agent` for the classic agent on a fresh VM. Do not switch variants on an already configured host without stopping the previous service first. The playbook does not configure a firewall or TLS PSK; use it only in an isolated lab. For a hardened deployment, use separate service identities or a separate host for the server and its agent, restrict network access, and enable TLS.
+Agent 2 is the example default. Set `zabbix_agent_variant: agent` for the classic agent on a fresh VM. Do not switch variants on an already configured host without stopping the previous service first. Use this playbook only in an isolated lab because it does not configure a firewall or TLS PSK. For a hardened deployment, use separate service identities or a separate host for the server and its agent, restrict network access, and enable TLS.
 
 Open the frontend via an SSH tunnel to your actual Debian VM, using your real SSH account:
 
@@ -82,9 +82,9 @@ The playbooks avoid full OS upgrades and unconditional service restarts. Databas
 
 Suggested integration test on disposable VMs:
 
-1. Run each supported playbook twice; inspect the second run for unexpected changes.
+1. Run each supported playbook twice. Check the second run for unexpected changes.
 2. On Debian, check `systemctl status postgresql zabbix-server zabbix-agent2 nginx php8.4-fpm`, then `journalctl -u zabbix-server --since today`.
-3. On Rocky, check the selected agent service and its journal; verify the host and incoming data in Zabbix.
+3. On Rocky, check the selected agent service and its journal, then verify the host and incoming data in Zabbix.
 4. Save the outcome of both runs, including any unexpected changes, as lab evidence.
 
 **Verification status:** syntax and inventory validation plus second-pass configuration convergence on temporary files are automated. Full VM installation, second-run convergence of the entire playbook and end-to-end monitoring are not yet verified.
@@ -104,7 +104,7 @@ flowchart LR
 Planned work:
 
 - Add an optional MongoDB lab inventory group and Ansible role, with a persistent data volume and authentication.
-- Configure the official Zabbix Agent 2 MongoDB plugin and a least-privilege monitoring account; keep credentials in Ansible Vault.
+- Configure the official Zabbix Agent 2 MongoDB plugin and a least-privilege monitoring account. Store credentials in Ansible Vault.
 - Link the official MongoDB node template and verify availability, connections, operation rates and resource usage.
 - Test a controlled service outage and recovery, then document the alert, diagnostic checks, and recovery in a lab incident report.
 - Verify a second Ansible run on disposable VMs and record the results before declaring the integration complete.
