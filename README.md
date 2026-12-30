@@ -109,7 +109,7 @@ Planned work:
 - Test a controlled service outage and recovery, then document the alert, diagnostic checks, and recovery in a lab incident report.
 - Verify a second Ansible run on disposable VMs and record the results before declaring the integration complete.
 
-Keep all database and monitoring endpoints on the trusted lab network. See the [official MongoDB integration for Zabbix](https://www.zabbix.com/integrations/mongodb) and [Zabbix 7.4 Agent 2 plugin documentation](https://www.zabbix.com/documentation/7.4/en/manual/concepts/agent2/loadable_plugins).
+Keep all database and monitoring endpoints on the trusted lab network. See the [official MongoDB integration for Zabbix](https://www.zabbix.com/integrations/mongodb) and [Zabbix 7.4 Agent 2 plugin documentation](https://www.zabbix.com/documentation/7.4/en/manual/appendix/config/zabbix_agent2_plugins/mongodb_plugin).
 
 ## Documentation
 
