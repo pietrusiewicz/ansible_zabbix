@@ -1,0 +1,7 @@
+# Local inventory, Vault and control-machine data
+inventory.yml
+vault.yml
+.vault-pass*
+*.retry
+.venv/
+.ansible/

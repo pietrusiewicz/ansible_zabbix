@@ -1,85 +1,184 @@
 ---
-- name: Check or/and install zabbix-server
-  hosts: localhost
-  connection: local
-  become: yes
-  tasks:
-
-  - name: a. Download zabbix repository (1/3)
-    ansible.builtin.get_url:
-      url: https://repo.zabbix.com/zabbix/7.4/release/debian/pool/main/z/zabbix-release/zabbix-release_latest_7.4+debian13_all.deb
-      dest: '/home/{{username}}/zabbix-release_latest_7.4+debian13_all.deb'
-      force: false
-
-  - name: a. Install zabbix repository (2/3)
-    ansible.builtin.shell: 'dpkg -i /home/{{username}}/zabbix-release_latest_7.4+debian13_all.deb'
-
-  - name: a. Update apt cache and upgrade packages (3/3)
-    ansible.builtin.apt:
-      update_cache: yes
-      upgrade: yes
-
-  - name: b. Install Zabbix server, frontend, agent2
-    ansible.builtin.apt:
-      name: '{{item}}'
-      state: present
-    loop:
-      - postgresql
-      - zabbix-server-pgsql
-      - zabbix-frontend-php
-      - php8.4-pgsql
-      - zabbix-nginx-conf
-      - zabbix-sql-scripts
-      - zabbix-agent2
-
-  - name: c. Install Zabbix agent 2 plugins
-    ansible.builtin.apt:
-      name: '{{item}}'
-      state: present
-    loop:
-      - zabbix-agent2-plugin-mongodb
-      - zabbix-agent2-plugin-mssql
-      - zabbix-agent2-plugin-postgresql
-
-  - name: d. Create initial database
-    ansible.builtin.shell: '{{item}}'
-    loop:
-      - sudo -u postgres createuser --pwprompt zabbix
-      - sudo -u postgres createdb -O zabbix zabbix
-      - zcat /usr/share/zabbix/sql-scripts/postgresql/server.sql.gz | sudo -u zabbix psql zabbix
-    ignore_errors: true
-
-  - name: e. Configure the database for Zabbix server
-    ansible.builtin.lineinfile:
-      path: /etc/zabbix/zabbix_server.conf
-      regexp: '^# DBPassword='
-      line: 'DBPassword=haslo'
-
-  - name: configuration the nginx
-    ansible.builtin.lineinfile:
-      path: /etc/zabbix/nginx.conf
-      regexp: '#        listen          8080;'
-      line: '   listen          8080;'
-    ignore_errors: true
-
-
-  - name: configuration the postgresql
-    ansible.builtin.lineinfile:
-      path: /etc/postgresql/17/main/pg_hba.conf
-      regexp: 'host    all             all             127.0.0.1/32'
-      line: 'host    all             all             127.0.0.1/32            trust '
-
-  - name: f. Start Zabbix server and agent processes (1/2)
-    ansible.builtin.systemd_service:
-      name: '{{item}}'
-      state: restarted
-      enabled: true
-    loop:
-      - postgresql
-      - zabbix-server
-      - zabbix-agent2
-      - nginx
-      - php8.4-fpm
-
+- name: Set up Zabbix Server on Debian 13
+  hosts: zabbix_servers
+  become: true
+  gather_facts: true
   vars:
-    username: "admin"
+    zabbix_http_port: "{{ zabbix_frontend_port | default(8080) }}"
+    zabbix_release_url: https://repo.zabbix.com/zabbix/7.4/release/debian/pool/main/z/zabbix-release/zabbix-release_latest+debian13_all.deb
+    zabbix_schema_candidates:
+      - /usr/share/zabbix/sql-scripts/postgresql/server.sql.gz
+      - /usr/share/zabbix-sql-scripts/postgresql/server.sql.gz
+
+  pre_tasks:
+    - name: Require Debian 13
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Debian'
+          - ansible_facts.distribution_major_version == '13'
+        fail_msg: This playbook targets a dedicated Debian 13 laboratory VM.
+
+    - name: Require a Vault-supplied database password and valid frontend port
+      ansible.builtin.assert:
+        that:
+          - vault_zabbix_db_password is defined
+          - vault_zabbix_db_password is string
+          - vault_zabbix_db_password is match('^[a-fA-F0-9]{32,128}$')
+          - (zabbix_http_port | int) >= 1024
+          - (zabbix_http_port | int) <= 65535
+        fail_msg: Supply a hex-encoded random database password in Ansible Vault.
+      no_log: true
+
+  tasks:
+    - name: Install local bootstrap dependencies
+      ansible.builtin.apt:
+        name:
+          - acl
+          - ca-certificates
+          - python3-psycopg2
+          - xz-utils
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Install official Zabbix 7.4 repository package
+      ansible.builtin.apt:
+        deb: "{{ zabbix_release_url }}"
+        state: present
+        allow_unauthenticated: false
+      register: zabbix_repo
+
+    - name: Refresh package index after repository change
+      ansible.builtin.apt:
+        update_cache: true
+      when: zabbix_repo.changed
+
+    - name: Install PostgreSQL, Zabbix Server, local agent and frontend
+      ansible.builtin.apt:
+        name:
+          - postgresql
+          - zabbix-server-pgsql
+          - zabbix-frontend-php
+          - php8.4-pgsql
+          - php8.4-fpm
+          - nginx
+          - zabbix-nginx-conf
+          - zabbix-sql-scripts
+          - zabbix-agent2
+        state: present
+        policy_rc_d: 101
+
+    - name: Start PostgreSQL
+      ansible.builtin.service:
+        name: postgresql
+        state: started
+        enabled: true
+
+    - name: Create the restricted PostgreSQL role
+      become_user: postgres
+      community.postgresql.postgresql_user:
+        name: zabbix
+        password: "{{ vault_zabbix_db_password }}"
+        role_attr_flags: NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION
+        state: present
+      environment:
+        PGOPTIONS: "-c password_encryption=scram-sha-256"
+      no_log: true
+      diff: false
+      notify: Restart Zabbix server
+
+    - name: Create the database owned by the application role
+      become_user: postgres
+      community.postgresql.postgresql_db:
+        name: zabbix
+        owner: zabbix
+        state: present
+
+    - name: Check if the database schema already exists
+      become_user: postgres
+      community.postgresql.postgresql_query:
+        login_db: zabbix
+        query: SELECT to_regclass('public.dbversion') IS NOT NULL AS installed
+      register: zabbix_schema
+      changed_when: false
+
+    - name: Find the packaged SQL schema
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ zabbix_schema_candidates }}"
+      register: zabbix_schema_files
+      when: not zabbix_schema.query_result[0].installed
+
+    - name: Require an existing package-provided schema
+      ansible.builtin.assert:
+        that: zabbix_schema_files.results | selectattr('stat.exists') | list | length > 0
+        fail_msg: Could not find server.sql.gz from zabbix-sql-scripts.
+      when: not zabbix_schema.query_result[0].installed
+
+    - name: Initialize the Zabbix database atomically
+      become_user: zabbix
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          gzip -dc {{ (zabbix_schema_files.results | selectattr('stat.exists') | map(attribute='stat.path') | first) | quote }}
+          | psql --dbname=zabbix --set=ON_ERROR_STOP=1 --single-transaction
+        executable: /bin/bash
+      when: not zabbix_schema.query_result[0].installed
+      changed_when: true
+      notify: Restart Zabbix server
+
+    - name: Configure the database endpoint and role
+      ansible.builtin.lineinfile:
+        path: /etc/zabbix/zabbix_server.conf
+        regexp: '^\s*#?\s*{{ item.key }}\s*='
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: DBHost, value: '127.0.0.1' }
+        - { key: DBName, value: zabbix }
+        - { key: DBUser, value: zabbix }
+      notify: Restart Zabbix server
+
+    - name: Configure the database credential without printing it
+      ansible.builtin.lineinfile:
+        path: /etc/zabbix/zabbix_server.conf
+        regexp: '^\s*#?\s*DBPassword\s*='
+        line: "DBPassword={{ vault_zabbix_db_password }}"
+        owner: root
+        group: zabbix
+        mode: '0640'
+      no_log: true
+      diff: false
+      notify: Restart Zabbix server
+
+    - name: Bind frontend to loopback for safe SSH tunnel access
+      ansible.builtin.lineinfile:
+        path: /etc/zabbix/nginx.conf
+        regexp: '^\s*#?\s*listen\s+[^;]+;'
+        line: "        listen 127.0.0.1:{{ zabbix_http_port }};"
+      notify: Restart Nginx after validation
+
+    - name: Validate the Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Enable the configured services
+      ansible.builtin.service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop:
+        - zabbix-server
+        - zabbix-agent2
+        - php8.4-fpm
+        - nginx
+
+  handlers:
+    - name: Restart Zabbix server
+      ansible.builtin.service:
+        name: zabbix-server
+        state: restarted
+
+    - name: Restart Nginx after validation
+      ansible.builtin.service:
+        name: nginx
+        state: restarted

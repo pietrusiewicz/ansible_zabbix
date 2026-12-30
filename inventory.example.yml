@@ -1,0 +1,20 @@
+---
+# RFC 5737 documentation addresses only; replace them in your private inventory.
+all:
+  children:
+    zabbix_servers:
+      hosts:
+        debian-monitor:
+          ansible_host: 192.0.2.10
+          ansible_user: ansible
+    zabbix_agents:
+      hosts:
+        rocky-node:
+          ansible_host: 192.0.2.20
+          ansible_user: ansible
+      vars:
+        zabbix_server_address: 192.0.2.10
+        zabbix_agent_variant: agent2
+        zabbix_agent_hostname: rocky-node
+    zabbix_rocky_servers:
+      hosts: {}

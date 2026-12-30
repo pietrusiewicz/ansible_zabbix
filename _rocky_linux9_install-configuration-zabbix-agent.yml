@@ -1,33 +1,73 @@
 ---
+- name: Set up Zabbix Agent or Agent 2 on Rocky Linux 9
+  hosts: zabbix_agents
+  become: true
+  gather_facts: true
+  vars:
+    zabbix_agent_kind: "{{ zabbix_agent_variant | default('agent2') }}"
+    zabbix_effective_hostname: "{{ zabbix_agent_hostname | default(inventory_hostname) }}"
+    zabbix_agent_package: "{{ 'zabbix-agent2' if zabbix_agent_kind == 'agent2' else 'zabbix-agent' }}"
+    zabbix_agent_conf: "{{ '/etc/zabbix/zabbix_agent2.conf' if zabbix_agent_kind == 'agent2' else '/etc/zabbix/zabbix_agentd.conf' }}"
+    zabbix_release_url: https://repo.zabbix.com/zabbix/7.4/release/rocky/9/noarch/zabbix-release-latest-7.4.el9.noarch.rpm
 
-- name: Check or/and install zabbix-agent
-  hosts: localhost
-  connection: local
-  become: yes
+  pre_tasks:
+    - name: Require Rocky Linux 9
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Rocky'
+          - ansible_facts.distribution_major_version == '9'
+        fail_msg: This playbook targets a Rocky Linux 9 laboratory VM.
+
+    - name: Require an explicit server and supported agent variant
+      ansible.builtin.assert:
+        that:
+          - zabbix_agent_kind in ['agent', 'agent2']
+          - zabbix_server_address is defined
+          - zabbix_server_address is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+          - zabbix_effective_hostname is match('^[A-Za-z0-9][A-Za-z0-9._-]*$')
+        fail_msg: Specify a DNS name or IPv4 address and a unique Zabbix host name.
+
   tasks:
+    - name: Trust the official Zabbix package-signing key
+      ansible.builtin.rpm_key:
+        key: https://repo.zabbix.com/RPM-GPG-KEY-ZABBIX-B5333005
+        fingerprint:
+          - "4C3D 6F2C C75F 5146 754F C374 D913 219A B533 3005"
+        state: present
 
-  - name: Install the latest version of zabbix-agent
-    ansible.builtin.dnf:
-      name: zabbix-agent
-      state: latest
+    - name: Install the signed official Zabbix 7.4 repository package
+      ansible.builtin.dnf:
+        name: "{{ zabbix_release_url }}"
+        state: present
+        disable_gpg_check: false
 
-  - name: Editting the 'Server' and 'ServerActive' in configuration file
-    ansible.builtin.lineinfile:
-      path: /etc/zabbix/zabbix_agentd.conf
-      regexp: '^# {{item}}='
-      line: '{{item}}=localhost'
-    loop:
-      - Server
-      - ServerActive
+    - name: Install the selected agent from the official repository
+      ansible.builtin.dnf:
+        name: "{{ zabbix_agent_package }}"
+        state: present
+        disablerepo:
+          - epel*
+        disable_gpg_check: false
 
-  - name: Make sure a service nginx is running
-    ansible.builtin.systemd_service:
-      name: nginx
-      state: started
-      enabled: true
+    - name: Configure passive checks, active checks and the host name
+      ansible.builtin.lineinfile:
+        path: "{{ zabbix_agent_conf }}"
+        regexp: '^\s*#?\s*{{ item.key }}\s*='
+        line: "{{ item.key }}={{ item.value }}"
+      loop:
+        - { key: Server, value: "{{ zabbix_server_address }}" }
+        - { key: ServerActive, value: "{{ zabbix_server_address }}" }
+        - { key: Hostname, value: "{{ zabbix_effective_hostname }}" }
+      notify: Restart selected Zabbix agent
 
-  - name: Make sure a service zabbix-agent is running
-    ansible.builtin.systemd_service:
-      name: zabbix-agent
-      state: started
-      enabled: true
+    - name: Start and enable the selected agent
+      ansible.builtin.service:
+        name: "{{ zabbix_agent_package }}"
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart selected Zabbix agent
+      ansible.builtin.service:
+        name: "{{ zabbix_agent_package }}"
+        state: restarted
