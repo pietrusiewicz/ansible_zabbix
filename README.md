@@ -89,6 +89,28 @@ Suggested integration test on disposable VMs:
 
 **Verification status:** syntax and inventory validation plus second-pass configuration convergence on temporary files are automated. Full VM installation, second-run convergence of the entire playbook and end-to-end monitoring are not yet verified.
 
+## Roadmap: MongoDB monitoring
+
+**Status: planned lab extension (not implemented or tested yet).** PostgreSQL remains the Zabbix Server database. MongoDB Community Edition will be a separate monitored workload, not a replacement for PostgreSQL.
+
+```mermaid
+flowchart LR
+    M["MongoDB Community<br/>Rocky Linux lab"] <-->|"Read-only monitoring queries"| A["Zabbix Agent 2<br/>MongoDB plugin"]
+    A -->|"Metrics and availability"| Z["Zabbix Server<br/>Debian 13"]
+    Z -->|"Stores monitoring data"| P[("PostgreSQL")]
+    Z -->|"Triggers and graphs"| D["Zabbix dashboard"]
+```
+
+Planned work:
+
+- Add an optional MongoDB lab inventory group and Ansible role, with a persistent data volume and authentication.
+- Configure the official Zabbix Agent 2 MongoDB plugin and a least-privilege monitoring account; keep credentials in Ansible Vault.
+- Link the official MongoDB node template and verify availability, connections, operation rates and resource usage.
+- Test a controlled service outage and recovery, then document the alert, diagnostic checks, and recovery in a lab incident report.
+- Verify a second Ansible run on disposable VMs and record the results before declaring the integration complete.
+
+Keep all database and monitoring endpoints on the trusted lab network. See the [official MongoDB integration for Zabbix](https://www.zabbix.com/integrations/mongodb) and [Zabbix 7.4 Agent 2 plugin documentation](https://www.zabbix.com/documentation/7.4/en/manual/concepts/agent2/loadable_plugins).
+
 ## Documentation
 
 - [Official Zabbix 7.4 package installation](https://www.zabbix.com/documentation/7.4/en/manual/installation/install_from_packages)
